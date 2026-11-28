@@ -1,4 +1,5 @@
 import {
+  isPhpComponent,
   matchesPackagePattern,
   SYSTEM_COMPONENTS,
   systemComponent,
@@ -10,7 +11,7 @@ import {
 import type { Host } from "./host";
 
 const LSWS = "/usr/local/lsws";
-const APT_OPTIONS = ["-o", "DPkg::Lock::Timeout=600", "-o", "Dpkg::Use-Pty=0", "-q"];
+export const APT_OPTIONS = ["-o", "DPkg::Lock::Timeout=600", "-o", "Dpkg::Use-Pty=0", "-q"];
 
 export interface InstalledPackage {
   name: string;
@@ -70,7 +71,7 @@ function readOs(content: string | null): { id: string; versionId: string } {
   return { id: field("ID"), versionId: field("VERSION_ID") };
 }
 
-async function installedPackages(host: Host): Promise<InstalledPackage[]> {
+export async function installedPackages(host: Host): Promise<InstalledPackage[]> {
   const { code, stdout, stderr } = await host.run("dpkg-query", ["-W", "-f=${Package}\t${Version}\t${source:Package}\t${source:Version}\t${db:Status-Abbrev}\n"]);
   if (code !== 0) throw new Error(`dpkg-query failed: ${stderr.trim().slice(0, 200)}`);
   return parseDpkgList(stdout);
@@ -93,7 +94,7 @@ function sandboxStatus(): AgentOpResult<"packages.status"> {
   const pkg = (name: string, version: string, candidate: string, source = name) => ({ name, version, source, sourceVersion: version, candidate });
   const demo: Record<string, ReturnType<typeof pkg>[]> = {
     openlitespeed: [pkg("openlitespeed", "1.8.3-1+noble", "1.8.4-1+noble")],
-    php: [pkg("lsphp85", "8.5.0-1+noble", "8.5.1-1+noble"), pkg("lsphp85-common", "8.5.0-1+noble", "8.5.1-1+noble", "lsphp85")],
+    php85: [pkg("lsphp85", "8.5.0-1+noble", "8.5.1-1+noble"), pkg("lsphp85-common", "8.5.0-1+noble", "8.5.1-1+noble", "lsphp85")],
     mysql: [pkg("mysql-server", "8.0.43-0ubuntu0.24.04.1", "8.0.43-0ubuntu0.24.04.1", "mysql-8.0")],
     redis: [pkg("redis-server", "5:7.0.15-1build2", "5:7.0.15-1build2", "redis")],
     memcached: [pkg("memcached", "1.6.24-1build3", "1.6.24-1build3")],
@@ -142,7 +143,7 @@ async function status({ refresh }: AgentOpParams<"packages.status">, host: Host)
 
 /** Restarts what keeps the old version in memory and is not restarted by the package itself. */
 async function restartAfter(id: string, host: Host): Promise<void> {
-  if (id === "openlitespeed" || id === "php") {
+  if (id === "openlitespeed" || isPhpComponent(id)) {
     // Graceful: lsphp processes are started again with the new binary, open connections finish.
     const { code, stderr } = await host.run(`${LSWS}/bin/lswsctrl`, ["restart"]);
     if (code !== 0) throw new Error(`lswsctrl restart failed: ${stderr.trim().slice(0, 200)}`);
@@ -172,6 +173,8 @@ async function upgrade({ id }: AgentOpParams<"packages.upgrade">, host: Host): P
   const names = pending.map((p) => p.name);
   const { code, stdout, stderr } = await host.run("env", [
     "DEBIAN_FRONTEND=noninteractive",
+    // PHP extension .ini files are ucf files: a PHP extension turned off in the panel stays off.
+    "UCF_FORCE_CONFFOLD=1",
     "apt-get",
     ...APT_OPTIONS,
     // The configuration files the panel or the installer wrote are kept.

@@ -25,4 +25,6 @@ export const en: Record<string, string> = {
   "{{count}} installations_other": "{{count}} installations",
   "{{count}} need attention_one": "{{count}} needs attention",
   "{{count}} need attention_other": "{{count}} need attention",
+  "Used by {{count}} environments: change them first_one": "Used by {{count}} environment: change it first",
+  "Used by {{count}} environments: change them first_other": "Used by {{count}} environments: change them first",
 };

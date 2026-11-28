@@ -533,7 +533,8 @@ plan_system() {
 
 plan_litespeed() {
   local php="lsphp$PHP_VERSION" missing=() pkg
-  for pkg in "$php" "$php-common" "$php-mysql" "$php-redis" "$php-memcached"; do installed "$pkg" || missing+=("$pkg"); done
+  # The extensions are chosen in the panel (Settings > PHP extensions): they are installed only with lsphp itself.
+  for pkg in "$php" "$php-common"; do installed "$pkg" || missing+=("$pkg"); done
   if ! installed openlitespeed; then
     plan_row "OpenLiteSpeed" "not installed" "install, with $php and its extensions"
     return 0
@@ -1036,7 +1037,11 @@ EOF
   step "OpenLiteSpeed and lsphp$PHP_VERSION"
   local fresh=0
   installed openlitespeed || fresh=1
-  apt_install openlitespeed "lsphp$PHP_VERSION" "lsphp$PHP_VERSION-common" "lsphp$PHP_VERSION-mysql" "lsphp$PHP_VERSION-redis" "lsphp$PHP_VERSION-memcached"
+  # Its extensions only the first time: after that they are chosen in the panel (Settings > PHP extensions), and
+  # an upgrade must not bring back one that was uninstalled there.
+  local php_extensions=()
+  installed "lsphp$PHP_VERSION" || php_extensions=("lsphp$PHP_VERSION-mysql" "lsphp$PHP_VERSION-curl" "lsphp$PHP_VERSION-redis" "lsphp$PHP_VERSION-memcached")
+  apt_install openlitespeed "lsphp$PHP_VERSION" "lsphp$PHP_VERSION-common" "${php_extensions[@]}"
   systemctl enable lshttpd >/dev/null 2>&1 || true
 
   step "OpenLiteSpeed configuration"
@@ -2164,7 +2169,7 @@ verify() {
   else
     ok "$DB_NAME, the OLS WebAdmin, the mail administration and the internal panel API are not exposed"
   fi
-  "$LSWS/lsphp$PHP_VERSION/bin/php" -m 2>/dev/null | grep -qx redis && ok "lsphp$PHP_VERSION with redis, memcached and mysqli" || bad "lsphp$PHP_VERSION is missing its extensions"
+  "$LSWS/lsphp$PHP_VERSION/bin/php" -v >/dev/null 2>&1 && ok "lsphp$PHP_VERSION runs (its extensions are chosen in the panel)" || bad "lsphp$PHP_VERSION does not run"
   "$DB_CLIENT" --protocol=socket -uroot -N -e 'SELECT 1' >/dev/null 2>&1 && ok "$DB_NAME responds" || bad "$DB_NAME does not respond"
   [ "$(systemctl show mysql.service -p RuntimeDirectoryPreserve --value)" = "yes" ] && ok "$DB_NAME keeps its socket directory (apps)" || bad "$DB_NAME deletes /run/mysqld when it stops: apps would lose the socket"
   [ "$DB_ENGINE" = mysql ] || systemctl cat mysql.service >/dev/null 2>&1 && ok "$DB_NAME answers as mysql.service" || bad "$DB_NAME has no mysql.service alias: run systemctl enable mariadb"

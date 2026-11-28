@@ -147,10 +147,10 @@ describe("server checks", () => {
 });
 
 describe("PHP versions", () => {
-  test("hides lsphp83 even if it is installed", async () => {
+  test("lists every installed lsphp, lsphp83 too: the panel decides which ones are offered", async () => {
     const host = new FakeHost();
-    host.responses.set("ls", { stdout: "bin\nconf\nlsphp83\nlsphp85\nlsphpx\n" });
-    expect(await call(host, "php.versions", {})).toEqual({ ok: true, result: { versions: ["85"] } });
+    host.responses.set("dpkg-query", { stdout: "lsphp83\t8.3.29-1\t\t\tii \nlsphp85\t8.5.1-1\t\t\tii \nlsphp85-common\t8.5.1-1\t\t\tii \nlsphp84\t8.4.1-1\t\t\trc \n" });
+    expect(await call(host, "php.versions", {})).toEqual({ ok: true, result: { versions: ["85", "83"] } });
   });
 });
 

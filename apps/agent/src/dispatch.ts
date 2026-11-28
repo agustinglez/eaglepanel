@@ -15,6 +15,7 @@ import { panelUpgradeHandlers } from "./panel-upgrade";
 import { wordpressHandlers } from "./wordpress";
 import { mailHandlers } from "./mail";
 import { mysqlSettingsHandlers } from "./mysql-settings";
+import { phpHandlers } from "./php";
 
 /** PRETTY_NAME from /etc/os-release, read once: it only changes with a distribution upgrade, which restarts the agent. */
 let osName: string | null | undefined;
@@ -51,6 +52,7 @@ const handlers: Handlers = {
   ...wordpressHandlers,
   ...mailHandlers,
   ...mysqlSettingsHandlers,
+  ...phpHandlers,
 };
 
 function isOpName(op: string): op is AgentOpName {

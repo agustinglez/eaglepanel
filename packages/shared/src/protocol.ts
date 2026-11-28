@@ -44,6 +44,7 @@ import { dbAdminOps } from "./dbadmin";
 import { packageOps } from "./packages";
 import { wordpressOps } from "./wordpress";
 import { mailOps } from "./mail";
+import { phpOps } from "./php";
 
 const ok = z.object({ ok: z.literal(true) });
 /**
@@ -110,10 +111,6 @@ export const agentOps = {
       ok: z.boolean(),
       checks: z.array(z.object({ name: z.string(), ok: z.boolean(), detail: z.string() })),
     }),
-  },
-  "php.versions": {
-    params: z.object({}).strict(),
-    result: z.object({ versions: z.array(phpVersionSchema) }),
   },
   "account.create": {
     params: z.object({ username: usernameSchema, quotaMb: quotaMbSchema }).strict(),
@@ -268,6 +265,7 @@ export const agentOps = {
   ...packageOps,
   ...wordpressOps,
   ...mailOps,
+  ...phpOps,
   /** File manager. Runs as the account user; the result depends on `request.op`. */
   "files.run": {
     params: z.object({ username: usernameSchema, request: fileRequestSchema }).strict(),

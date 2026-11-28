@@ -40,6 +40,6 @@ describe("system packages", () => {
 
   test("a component takes its packages in the order of its patterns", () => {
     const installed = ["lsphp85-redis", "lsphp83", "lsphp85", "lsphp85-common"].map((name) => ({ name, version: "1", source: name, sourceVersion: "1" }));
-    expect(componentPackages(systemComponent("php")!, installed).map((p) => p.name)).toEqual(["lsphp85", "lsphp85-redis", "lsphp85-common"]);
+    expect(componentPackages(systemComponent("php85")!, installed).map((p) => p.name)).toEqual(["lsphp85", "lsphp85-redis", "lsphp85-common"]);
   });
 });

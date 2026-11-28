@@ -9,6 +9,7 @@ import { ActionFeedback, useJobAction } from "@/components/job-action";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { PhpSettingsCards } from "@/components/php-settings";
 import { ServerMailCard } from "@/components/server-mail";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -371,6 +372,7 @@ export function SettingsPage() {
       <BackupSettingsCard />
       <HooksDomainCard />
       <WordfenceCard />
+      <PhpSettingsCards />
       <MysqlCard />
       <DatabaseMemoryCard />
     </Page>

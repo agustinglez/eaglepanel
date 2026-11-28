@@ -21,7 +21,7 @@ describe("system packages", () => {
 
   test("LiteSpeed and Oracle packages go to NVD; distribution ones to OSV", () => {
     const ecosystem = "Ubuntu:24.04:LTS";
-    expect(cveQueryFor(systemComponent("php")!, { id: "php", packages: [pkg("lsphp85", "8.5.1-1+noble")], binaryVersion: null }, ecosystem))
+    expect(cveQueryFor(systemComponent("php85")!, { id: "php85", packages: [pkg("lsphp85", "8.5.1-1+noble")], binaryVersion: null }, ecosystem))
       .toEqual({ kind: "nvd", cpe: "cpe:2.3:a:php:php", version: "8.5.1" });
     expect(cveQueryFor(systemComponent("mysql")!, { id: "mysql", packages: [pkg("mysql-community-server", "8.4.6-1debian12")], binaryVersion: null }, "Debian:12"))
       .toMatchObject({ kind: "nvd", version: "8.4.6" });

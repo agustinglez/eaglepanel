@@ -1,4 +1,4 @@
-import { siteDir, type AgentOpName, type AgentOpParams, type AgentOpResult } from "@eaglepanel/shared";
+import { siteDir, type AgentOpName, type phpOps, type AgentOpParams, type AgentOpResult } from "@eaglepanel/shared";
 import { X509Certificate, createPrivateKey } from "node:crypto";
 import { installDeployKey } from "./apps";
 import { activateRelease, appLogs, appStatus, controlApp, deployKey, fetchRepo, prepareApp, pruneReleases, releaseDir, removeApp, runBuild, saveRelease, unpackRelease, writeEnv } from "./apps";
@@ -69,7 +69,7 @@ import {
 const ACCOUNT_MARKER = "eaglepanel";
 const QUOTA_FILESYSTEM = "/";
 
-type HostingOp = Exclude<AgentOpName, "system.ping" | "system.info" | `packages.${string}` | `panel.${string}` | `wordpress.${string}` | `mail.${string}` | `mysql.${string}`>;
+type HostingOp = Exclude<AgentOpName, "system.ping" | "system.info" | `packages.${string}` | `panel.${string}` | `wordpress.${string}` | `mail.${string}` | `mysql.${string}` | keyof typeof phpOps>;
 export type HostingHandlers = {
   [N in HostingOp]: (params: AgentOpParams<N>, host: Host) => Promise<AgentOpResult<N>>;
 };
@@ -274,18 +274,6 @@ export const hostingHandlers: HostingHandlers = {
     }
     const checks = await preflightChecks(host);
     return { ok: checks.every((check) => check.ok), checks };
-  },
-
-  "php.versions": async (_params, host) => {
-    if (host.sandbox) return { versions: ["85"] };
-    const { stdout } = await must(host, "ls", ["-1", LSWS]);
-    // lsphp83 is a dependency of the openlitespeed package: it is installed, but not offered.
-    const hidden = new Set((process.env.EAGLEPANEL_PHP_HIDDEN ?? "83").split(",").map((value) => value.trim()));
-    const versions = stdout
-      .split("\n")
-      .map((name) => /^lsphp(\d{2})$/.exec(name.trim())?.[1])
-      .filter((version): version is string => version !== undefined && !hidden.has(version));
-    return { versions: versions.sort().reverse() };
   },
 
   "account.create": async ({ username, quotaMb }, host) => {

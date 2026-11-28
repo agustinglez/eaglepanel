@@ -19,9 +19,27 @@ export interface SystemComponentDef {
   cpe?: string;
 }
 
+/** lsphp versions LiteSpeed published or may publish: 7.4 to 8.9, newest first. */
+const PHP_COMPONENT_VERSIONS = ["89", "88", "87", "86", "85", "84", "83", "82", "81", "80", "74"] as const;
+type PhpComponentVersion = (typeof PHP_COMPONENT_VERSIONS)[number];
+
+function phpComponent<V extends PhpComponentVersion>(version: V) {
+  return {
+    id: `php${version}` as `php${V}`,
+    name: `PHP ${version[0]}.${version.slice(1)} (lsphp${version})`,
+    packages: [`lsphp${version}`, `lsphp${version}-*`],
+    upstream: ["lsphp*"],
+    cpe: "cpe:2.3:a:php:php",
+  };
+}
+
+/** `php85` → true: a component that restarts PHP when updated. */
+export const isPhpComponent = (id: string) => /^php\d{2}$/.test(id);
+
 export const SYSTEM_COMPONENTS = [
   { id: "openlitespeed", name: "OpenLiteSpeed", packages: ["openlitespeed"], upstream: ["openlitespeed"], cpe: "cpe:2.3:a:litespeedtech:openlitespeed" },
-  { id: "php", name: "PHP 8.5 (lsphp85)", packages: ["lsphp85", "lsphp85-*"], upstream: ["lsphp*"], cpe: "cpe:2.3:a:php:php" },
+  // One per PHP version: only the installed ones are shown. The ids are fixed so the update operation stays a closed list.
+  ...PHP_COMPONENT_VERSIONS.map(phpComponent),
   {
     id: "mysql",
     name: "MySQL",

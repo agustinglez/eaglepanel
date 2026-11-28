@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import type { JobCreatedDto, SystemPackageDto, UpdateStatusDto, VulnerabilitySeverity } from "@eaglepanel/shared";
+import { isPhpComponent, type JobCreatedDto, type SystemPackageDto, type UpdateStatusDto, type VulnerabilitySeverity } from "@eaglepanel/shared";
 import { ArrowUpRightIcon, CheckCircle2Icon, Loader2Icon, RefreshCwIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -190,7 +190,7 @@ function UpgradeDialog({ pkg, onClose }: { pkg: SystemPackageDto | null; onClose
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const action = useJobAction((id: string) => api.post<JobCreatedDto>(`/system/packages/${id}/upgrade`));
-  const restarts = pkg?.id === "openlitespeed" || pkg?.id === "php";
+  const restarts = pkg?.id === "openlitespeed" || (pkg !== null && isPhpComponent(pkg.id));
   return (
     <Dialog
       open={pkg !== null}

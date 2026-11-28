@@ -52,6 +52,7 @@ import type { Db } from "./db";
 import { registerAppRoutes } from "./apps";
 import { createBackups } from "./backups";
 import { registerMigrationRoutes } from "./migration";
+import { offeredPhpVersions, registerPhpRoutes } from "./php";
 import { mailDomainsIn, mailReservedConflict, registerMailRoutes, webmailCertificate } from "./mail";
 import type { DnsLookup } from "./mail-dns";
 import { accounts, appEnv, apps, certificates, databases, deployQueue, domains, hostnames, mailDomains, settings, vhosts } from "./db/schema";
@@ -345,7 +346,7 @@ export function createHostingRoutes({ db, agent, jobs, dnsLookup }: HostingDeps)
   }
 
   async function assertPhpAvailable(version: string): Promise<boolean> {
-    return (await agent.call("php.versions", {})).versions.includes(version);
+    return (await offeredPhpVersions(db, agent)).includes(version);
   }
 
   /** Common steps to create an environment: register it, write its configuration and publish it. */
@@ -389,7 +390,7 @@ export function createHostingRoutes({ db, agent, jobs, dnsLookup }: HostingDeps)
 
   routes.get("/php-versions", async (c) => {
     try {
-      return c.json(await agent.call("php.versions", {}));
+      return c.json({ versions: await offeredPhpVersions(db, agent) });
     } catch {
       return c.json({ error: "The agent is not responding" }, 503);
     }
@@ -1245,6 +1246,8 @@ export function createHostingRoutes({ db, agent, jobs, dnsLookup }: HostingDeps)
   const backups = createBackups({ db, agent, jobs, writeSite, syncSites });
   registerMigrationRoutes(routes, { db, agent, jobs, writeSite, syncSites, domainConflict, requestDeploy });
   backups.register(routes, startJob);
+  registerPhpRoutes(routes, { db, agent, readBody, startJob });
+
   const mail = registerMailRoutes(routes, { db, agent, readBody, startJob, lookup: dnsLookup, syncSites: () => syncSites() });
 
   /**

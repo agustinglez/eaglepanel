@@ -1,4 +1,4 @@
-import { DEFAULT_LIMITS, DEFAULT_PHP_OPTIONS, type AccountDto, type AgentOpName, type JobDto } from "@eaglepanel/shared";
+import { DEFAULT_LIMITS, DEFAULT_PHP_OPTIONS, type AccountDto, type AgentOpName, type JobDto, type PhpVersionsDto } from "@eaglepanel/shared";
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -679,5 +679,40 @@ describe("delete account", () => {
   test("hosting routes require a session", async () => {
     const response = await app.request("/api/accounts");
     expect(response.status).toBe(401);
+  });
+});
+
+describe("PHP settings", () => {
+  test("a version turned off is not offered, and the last one cannot be turned off", async () => {
+    expect((await post("/settings/php/84/enabled", { enabled: false })).status).toBe(200);
+    expect(await (await get("/php-versions")).json()).toEqual({ versions: ["85"] });
+    expect(((await (await get("/settings/php")).json()) as PhpVersionsDto).versions.find((v) => v.version === "84")).toMatchObject({ installed: true, enabled: false });
+    const created = await createSiteAccount(runJob, { ...NEW_ACCOUNT, phpVersion: "84" }).catch((error: unknown) => error);
+    expect(created).toBeInstanceOf(Error);
+    expect((await post("/settings/php/85/enabled", { enabled: false })).status).toBe(409);
+    expect((await post("/settings/php/84/enabled", { enabled: true })).status).toBe(200);
+    expect(await (await get("/php-versions")).json()).toEqual({ versions: ["85", "84"] });
+  });
+
+  test("lsphp83 is not offered until it is turned on", async () => {
+    const response = await post("/settings/php/83/enabled", { enabled: true });
+    // The mocked agent has only 85 and 84 installed.
+    expect(response.status).toBe(400);
+  });
+
+  test("a version in use, or the one of the webmail, cannot be uninstalled", async () => {
+    await createAccount({ ...NEW_ACCOUNT, phpVersion: "84" } as typeof NEW_ACCOUNT);
+    expect((await post("/settings/php/84/uninstall", {})).status).toBe(409);
+    expect((await post("/settings/php/85/uninstall", {})).status).toBe(409);
+  });
+
+  test("the webmail extensions stay on; an extension others need is not turned off", async () => {
+    expect((await post("/settings/php/85/extensions/intl", { state: "disabled" })).status).toBe(409);
+    const job = await runJob("/settings/php/85/extensions/igbinary", { state: "disabled" });
+    expect(job.status).not.toBe("succeeded");
+    expect(JSON.stringify(job)).toContain("need igbinary");
+    expect((await runJob("/settings/php/85/extensions/curl", { state: "enabled" })).status).toBe("succeeded");
+    const extensions = (await (await get("/settings/php/85/extensions")).json()) as { extensions: { name: string; installed: boolean }[] };
+    expect(extensions.extensions.find((e) => e.name === "curl")?.installed).toBe(true);
   });
 });

@@ -28,7 +28,9 @@ const formatPhp = (version: string) => `PHP ${version[0]}.${version.slice(1)}`;
 
 export function PhpSelect({ id, value, onChange, disabled }: { id?: string; value: string; onChange: (value: string) => void; disabled?: boolean }) {
   const versions = usePhpVersions();
-  const items = (versions.data?.versions ?? [value]).filter(Boolean).map((version) => ({ value: version, label: formatPhp(version) }));
+  // The environment's own version stays listed even if it is no longer offered.
+  const offered = versions.data?.versions ?? [];
+  const items = (offered.includes(value) ? offered : [value, ...offered]).filter(Boolean).map((version) => ({ value: version, label: formatPhp(version) }));
 
   return (
     <Select items={items} value={value} onValueChange={(next) => next && next !== value && onChange(next)} disabled={disabled}>
