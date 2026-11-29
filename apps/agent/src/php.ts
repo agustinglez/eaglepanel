@@ -3,6 +3,7 @@ import {
   PHP_NON_EXTENSIONS,
   type AgentOpParams,
   type AgentOpResult,
+  type PhpExtensionChange,
   type PhpExtensionState,
   type phpOps,
 } from "@eaglepanel/shared";
@@ -87,9 +88,65 @@ export function packageDepends(output: string, prefix: string): Map<string, stri
   return result;
 }
 
-/** `apt-get -s remove`: every package it would remove ("Remv name [version]"). */
+/** `apt-get -s purge`: every package it would remove ("Purg name [version]"; "Remv" with remove). */
 export function simulatedRemovals(output: string): string[] {
-  return output.split("\n").map((line) => /^Remv (\S+)/.exec(line)?.[1]).filter((name): name is string => name !== undefined);
+  return output.split("\n").map((line) => /^(?:Purg|Remv) (\S+)/.exec(line)?.[1]).filter((name): name is string => name !== undefined);
+}
+
+type ExtensionTarget = PhpExtensionChange["state"];
+
+export interface ExtensionPlan {
+  /** Not installed: installed, with their modules on. */
+  install: string[];
+  /** Installed with their modules off: they come on. */
+  enable: string[];
+  disable: string[];
+  remove: string[];
+}
+
+const currentState = (extension: PhpExtensionState): ExtensionTarget =>
+  !extension.installed ? "absent" : extension.modules.length === 0 || extension.modules.some((module) => module.enabled) ? "enabled" : "disabled";
+
+/**
+ * What a set of changes does to the extensions of a version, by name. What an extension turned on requires comes on
+ * too; turning off or removing what one left on requires is refused, naming it. Throws before anything changes.
+ */
+export function planExtensions(list: PhpExtensionState[], changes: PhpExtensionChange[]): ExtensionPlan {
+  const byName = new Map(list.map((extension) => [extension.name, extension]));
+  const wanted = new Map<string, ExtensionTarget>();
+  for (const { name, state } of changes) {
+    const extension = byName.get(name);
+    if (!extension) throw new Error(`The repository has no ${name} extension for this version`);
+    if (state === "disabled" && !extension.installed) throw new Error(`${name} is not installed`);
+    if (state === "disabled" && extension.modules.length === 0) throw new Error(`${name} adds no module to turn off: uninstall it`);
+    wanted.set(name, state);
+  }
+  const final = new Map(list.map((extension) => [extension.name, wanted.get(extension.name) ?? currentState(extension)]));
+
+  const pending = [...wanted].filter(([, state]) => state === "enabled").map(([name]) => name);
+  while (pending.length > 0) {
+    for (const dep of byName.get(pending.pop()!)?.requires ?? []) {
+      if (byName.has(dep) && final.get(dep) !== "enabled" && !wanted.has(dep)) {
+        final.set(dep, "enabled");
+        pending.push(dep);
+      }
+    }
+  }
+  for (const [dep, state] of wanted) {
+    if (state === "enabled") continue;
+    const dependents = list.filter((extension) => final.get(extension.name) === "enabled" && extension.requires.includes(dep)).map((extension) => extension.name);
+    if (dependents.length > 0) throw new Error(`${dependents.join(", ")} need ${dep}: turn them off first`);
+  }
+
+  const plan: ExtensionPlan = { install: [], enable: [], disable: [], remove: [] };
+  for (const extension of list) {
+    const after = final.get(extension.name)!;
+    if (after === currentState(extension)) continue;
+    if (after === "enabled") plan[extension.installed ? "enable" : "install"].push(extension.name);
+    else if (after === "disabled") plan.disable.push(extension.name);
+    else plan.remove.push(extension.name);
+  }
+  return plan;
 }
 
 const extensionOf = (version: string, pkg: string) => pkg.slice(`lsphp${version}-`.length);
@@ -228,12 +285,20 @@ async function reinstall(host: Host, version: string): Promise<string[]> {
   return packages;
 }
 
-/** Removes `packages`, unless apt would take anything outside `allowed` with them. */
-async function remove(host: Host, packages: string[], allowed: (name: string) => boolean): Promise<string[]> {
-  const removals = simulatedRemovals(await apt(host, ["-s", "remove", ...packages]));
+/**
+ * What apt would remove with `packages`. Throws if that includes anything outside `allowed`. They are purged: with
+ * `remove` their .ini files stay in mods-available, and PHP keeps trying to load a module that is gone.
+ */
+async function checkRemoval(host: Host, packages: string[], allowed: (name: string) => boolean): Promise<string[]> {
+  const removals = simulatedRemovals(await apt(host, ["-s", "purge", ...packages]));
   const others = removals.filter((name) => !allowed(name));
   if (others.length > 0) throw new Error(`Uninstalling it would also remove ${others.join(", ")}`);
-  await apt(host, ["-y", "remove", ...packages]);
+  return removals;
+}
+
+async function remove(host: Host, packages: string[], allowed: (name: string) => boolean): Promise<string[]> {
+  const removals = await checkRemoval(host, packages, allowed);
+  await apt(host, ["-y", "purge", ...packages]);
   return removals;
 }
 
@@ -243,38 +308,26 @@ async function uninstall(host: Host, version: string): Promise<string[]> {
   return remove(host, [...installed].filter(family).sort(), family);
 }
 
-async function setExtension(host: Host, { version, name, state }: AgentOpParams<"php.extension.set">): Promise<void> {
-  const pkg = `lsphp${version}-${name}`;
-  if (!isExtension(version, pkg)) throw new Error(`${name} is not an extension`);
-  const { extensions: list } = await extensions(host, version);
-  const target = list.find((extension) => extension.name === name);
-  if (!target) throw new Error(`The repository has no ${name} extension for this version`);
-  const enabledOf = (extension: PhpExtensionState) => extension.installed && extension.modules.some((module) => module.enabled);
-  const dependents = list.filter((extension) => extension.requires.includes(name) && enabledOf(extension)).map((extension) => extension.name);
-
-  if (state === "enabled") {
-    if (!target.installed) await aptInstall(host, [pkg]);
-    // What it needs too: apt installs it, but a dependency turned off before stays off.
-    const needed = new Set<string>();
-    const visit = (current: string) => {
-      if (needed.has(current)) return;
-      needed.add(current);
-      for (const dep of list.find((extension) => extension.name === current)?.requires ?? []) visit(dep);
-    };
-    visit(name);
-    const modules = (await Promise.all([...needed].map((extension) => modulesOf(host, `lsphp${version}-${extension}`)))).flat();
-    await setModules(host, version, modules, true);
-  } else if (state === "disabled") {
-    if (!target.installed) throw new Error(`${name} is not installed`);
-    if (target.modules.length === 0) throw new Error(`${name} adds no module to turn off: uninstall it`);
-    if (dependents.length > 0) throw new Error(`${dependents.join(", ")} need ${name}: turn them off first`);
-    await setModules(host, version, target.modules.map((module) => module.name), false);
-  } else {
-    if (!target.installed) return;
-    // What depends on it would go too (igbinary takes redis): it is refused, naming them.
-    await remove(host, [pkg], (other) => other === pkg);
+async function applyExtensions(host: Host, { version, changes }: AgentOpParams<"php.extensions.apply">): Promise<AgentOpResult<"php.extensions.apply">> {
+  for (const { name } of changes) {
+    if (!isExtension(version, `lsphp${version}-${name}`)) throw new Error(`${name} is not an extension`);
   }
+  const { extensions: list } = await extensions(host, version);
+  const plan = planExtensions(list, changes);
+  const pkg = (name: string) => `lsphp${version}-${name}`;
+  const removing = plan.remove.map(pkg);
+  // Checked first, so nothing changes if it is refused: removing igbinary would take redis.
+  const removed = removing.length > 0 ? await checkRemoval(host, removing, (name) => removing.includes(name)) : [];
+
+  if (plan.install.length > 0) await aptInstall(host, plan.install.map(pkg));
+  if (removing.length > 0) await apt(host, ["-y", "purge", ...removing]);
+  // Also what was just installed: an .ini left commented out by an earlier removal would stay so.
+  const on = (await Promise.all([...plan.install, ...plan.enable].map((name) => modulesOf(host, pkg(name))))).flat();
+  await setModules(host, version, on, true);
+  const off = plan.disable.flatMap((name) => list.find((extension) => extension.name === name)!.modules.map((module) => module.name));
+  await setModules(host, version, off, false);
   await restartPhp(host);
+  return { installed: plan.install.map(pkg), removed };
 }
 
 /** Development: a server with PHP 8.5 and 8.4 installed, so the screen can be tried without one. */
@@ -317,24 +370,37 @@ function sandboxExtensions(version: string) {
   return state;
 }
 
-function sandboxSetExtension({ version, name, state }: AgentOpParams<"php.extension.set">): void {
+function sandboxList(version: string): { extensions: PhpExtensionState[]; builtin: string[] } {
   if (!sandbox.versions.get(version)) throw new Error(`PHP ${version[0]}.${version.slice(1)} is not installed`);
   const all = sandboxExtensions(version);
-  const current = all.get(name);
-  if (!current) throw new Error(`The repository has no ${name} extension for this version`);
-  const dependents = Object.entries(SANDBOX_REQUIRES).filter(([other, deps]) => deps.includes(name) && all.get(other)?.installed && all.get(other)?.enabled).map(([other]) => other);
-  if (state === "enabled") {
-    for (const extension of [name, ...(SANDBOX_REQUIRES[name] ?? [])]) all.set(extension, { installed: true, enabled: true });
-  } else if (state === "disabled") {
-    if (!current.installed) throw new Error(`${name} is not installed`);
-    if ((SANDBOX_MODULES[name] ?? [name]).length === 0) throw new Error(`${name} adds no module to turn off: uninstall it`);
-    if (dependents.length > 0) throw new Error(`${dependents.join(", ")} need ${name}: turn them off first`);
-    all.set(name, { installed: true, enabled: false });
-  } else {
-    const installedDependents = Object.entries(SANDBOX_REQUIRES).filter(([other, deps]) => deps.includes(name) && all.get(other)?.installed).map(([other]) => `lsphp${version}-${other}`);
-    if (installedDependents.length > 0) throw new Error(`Uninstalling it would also remove ${installedDependents.join(", ")}`);
-    all.set(name, { installed: false, enabled: true });
-  }
+  return {
+    extensions: Object.entries(SANDBOX_EXTENSIONS)
+      .filter(([name]) => !(version >= "85" && name === "opcache"))
+      .map(([name, description]) => {
+        const state = all.get(name)!;
+        return {
+          name,
+          description,
+          installed: state.installed,
+          modules: state.installed ? (SANDBOX_MODULES[name] ?? [name]).map((module) => ({ name: module, enabled: state.enabled })) : [],
+          requires: SANDBOX_REQUIRES[name] ?? [],
+        };
+      }),
+    builtin: ["bcmath", "bz2", "calendar", "Core", "ctype", "date", "dom", "exif", "fileinfo", "filter", "ftp", "gd", "gettext", "gmp", "hash", "iconv", "json", "libxml", "mbstring", "mysqlnd", "openssl", "pcntl", "pcre", "PDO", "Phar", "posix", "random", "readline", "Reflection", "session", "SimpleXML", "soap", "sockets", "sodium", "SPL", "standard", "tokenizer", "xml", "xmlreader", "xmlwriter", "xsl", "zip", "zlib"],
+  };
+}
+
+function sandboxApply({ version, changes }: AgentOpParams<"php.extensions.apply">): AgentOpResult<"php.extensions.apply"> {
+  const { extensions: list } = sandboxList(version);
+  const plan = planExtensions(list, changes);
+  const all = sandboxExtensions(version);
+  // apt would take what depends on a removed package.
+  const taken = list.filter((extension) => extension.installed && !plan.remove.includes(extension.name) && extension.requires.some((dep) => plan.remove.includes(dep)));
+  if (taken.length > 0) throw new Error(`Uninstalling it would also remove ${taken.map((extension) => `lsphp${version}-${extension.name}`).join(", ")}`);
+  for (const name of [...plan.install, ...plan.enable]) all.set(name, { installed: true, enabled: true });
+  for (const name of plan.disable) all.set(name, { installed: true, enabled: false });
+  for (const name of plan.remove) all.set(name, { installed: false, enabled: true });
+  return { installed: plan.install.map((name) => `lsphp${version}-${name}`), removed: plan.remove.map((name) => `lsphp${version}-${name}`) };
 }
 
 type PhpHandlers = {
@@ -371,28 +437,7 @@ export const phpHandlers: PhpHandlers = {
     };
   },
 
-  "php.extensions": async ({ version }, host) => {
-    if (host.sandbox) {
-      if (!sandbox.versions.get(version)) throw new Error(`PHP ${version[0]}.${version.slice(1)} is not installed`);
-      const all = sandboxExtensions(version);
-      return {
-        extensions: Object.entries(SANDBOX_EXTENSIONS)
-          .filter(([name]) => !(version >= "85" && name === "opcache"))
-          .map(([name, description]) => {
-            const state = all.get(name)!;
-            return {
-              name,
-              description,
-              installed: state.installed,
-              modules: state.installed ? (SANDBOX_MODULES[name] ?? [name]).map((module) => ({ name: module, enabled: state.enabled })) : [],
-              requires: SANDBOX_REQUIRES[name] ?? [],
-            };
-          }),
-        builtin: ["bcmath", "bz2", "calendar", "Core", "ctype", "date", "dom", "exif", "fileinfo", "filter", "ftp", "gd", "gettext", "gmp", "hash", "iconv", "json", "libxml", "mbstring", "mysqlnd", "openssl", "pcntl", "pcre", "PDO", "Phar", "posix", "random", "readline", "Reflection", "session", "SimpleXML", "soap", "sockets", "sodium", "SPL", "standard", "tokenizer", "xml", "xmlreader", "xmlwriter", "xsl", "zip", "zlib"],
-      };
-    }
-    return extensions(host, version);
-  },
+  "php.extensions": async ({ version }, host) => (host.sandbox ? sandboxList(version) : extensions(host, version)),
 
   "php.install": async ({ version }, host) => {
     if (host.sandbox) {
@@ -418,9 +463,5 @@ export const phpHandlers: PhpHandlers = {
     return { removed: await uninstall(host, version) };
   },
 
-  "php.extension.set": async (params, host) => {
-    if (host.sandbox) sandboxSetExtension(params);
-    else await setExtension(host, params);
-    return { ok: true };
-  },
+  "php.extensions.apply": async (params, host) => (host.sandbox ? sandboxApply(params) : applyExtensions(host, params)),
 };

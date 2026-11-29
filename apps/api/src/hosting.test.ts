@@ -1,4 +1,4 @@
-import { DEFAULT_LIMITS, DEFAULT_PHP_OPTIONS, type AccountDto, type AgentOpName, type JobDto, type PhpVersionsDto } from "@eaglepanel/shared";
+import { DEFAULT_LIMITS, DEFAULT_PHP_OPTIONS, type AccountDto, type AgentOpName, type JobDto, type PhpExtensionsDto, type PhpVersionsDto } from "@eaglepanel/shared";
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -707,12 +707,23 @@ describe("PHP settings", () => {
   });
 
   test("the webmail extensions stay on; an extension others need is not turned off", async () => {
-    expect((await post("/settings/php/85/extensions/intl", { state: "disabled" })).status).toBe(409);
-    const job = await runJob("/settings/php/85/extensions/igbinary", { state: "disabled" });
+    expect((await post("/settings/php/85/extensions", { changes: [{ name: "curl", state: "enabled" }, { name: "intl", state: "disabled" }] })).status).toBe(409);
+    const job = await runJob("/settings/php/85/extensions", { changes: [{ name: "curl", state: "enabled" }, { name: "igbinary", state: "disabled" }] });
     expect(job.status).not.toBe("succeeded");
     expect(JSON.stringify(job)).toContain("need igbinary");
-    expect((await runJob("/settings/php/85/extensions/curl", { state: "enabled" })).status).toBe("succeeded");
-    const extensions = (await (await get("/settings/php/85/extensions")).json()) as { extensions: { name: string; installed: boolean }[] };
-    expect(extensions.extensions.find((e) => e.name === "curl")?.installed).toBe(true);
+    const list = async () => ((await (await get("/settings/php/85/extensions")).json()) as PhpExtensionsDto).extensions;
+    // Refused as a whole: curl was not installed either.
+    expect((await list()).find((e) => e.name === "curl")?.installed).toBe(false);
+  });
+
+  test("several extension changes are saved in one job", async () => {
+    const changes = [{ name: "curl", state: "enabled" }, { name: "redis", state: "disabled" }, { name: "igbinary", state: "disabled" }, { name: "memcached", state: "absent" }];
+    expect((await runJob("/settings/php/85/extensions", { changes })).status).toBe("succeeded");
+    const list = ((await (await get("/settings/php/85/extensions")).json()) as PhpExtensionsDto).extensions;
+    const state = (name: string) => list.find((e) => e.name === name);
+    expect(state("curl")).toMatchObject({ installed: true, modules: [{ name: "curl", enabled: true }] });
+    expect(state("redis")?.modules.every((m) => !m.enabled)).toBe(true);
+    expect(state("igbinary")?.modules.every((m) => !m.enabled)).toBe(true);
+    expect(state("memcached")?.installed).toBe(false);
   });
 });

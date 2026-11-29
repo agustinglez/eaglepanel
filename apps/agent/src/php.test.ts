@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { builtinModules, iniModules, modsDir, packageDepends, packageDescriptions, packageModules, setIniModule, simulatedRemovals } from "./php";
+import { builtinModules, iniModules, modsDir, packageDepends, packageDescriptions, packageModules, planExtensions, setIniModule, simulatedRemovals } from "./php";
 
 const MYSQL_INI = "; configuration for php mysql module\n; priority=20\nextension=mysqli.so\n";
 
@@ -49,7 +49,40 @@ describe("PHP extensions", () => {
     expect(depends.get("lsphp85-imagick")).toEqual([]);
   });
 
-  test("apt-get -s remove: every package it would take", () => {
+  test("apt-get -s purge or remove: every package it would take", () => {
     expect(simulatedRemovals("Reading package lists...\nRemv lsphp83-common [8.3.29-1]\nRemv openlitespeed [1.8.4-1]\nRemv lsphp83 [8.3.29-1]\n")).toEqual(["lsphp83-common", "openlitespeed", "lsphp83"]);
+    expect(simulatedRemovals("Purg lsphp85-redis [8.5.0]\nPurg lsphp85-igbinary [3.2.16]\n")).toEqual(["lsphp85-redis", "lsphp85-igbinary"]);
+  });
+});
+
+describe("PHP extension changes", () => {
+  const ext = (name: string, state: "on" | "off" | "absent", requires: string[] = []) => ({
+    name,
+    description: null,
+    installed: state !== "absent",
+    modules: state === "absent" ? [] : [{ name, enabled: state === "on" }],
+    requires,
+  });
+  const list = [ext("igbinary", "on"), ext("msgpack", "off"), ext("redis", "on", ["igbinary"]), ext("memcached", "absent", ["igbinary", "msgpack"]), ext("curl", "absent"), ext("mysql", "off")];
+
+  test("several changes at once; what an extension turned on requires comes on too", () => {
+    expect(planExtensions(list, [{ name: "memcached", state: "enabled" }, { name: "curl", state: "enabled" }, { name: "redis", state: "disabled" }])).toEqual({
+      install: ["memcached", "curl"],
+      enable: ["msgpack"],
+      disable: ["redis"],
+      remove: [],
+    });
+  });
+
+  test("what is still needed is not turned off, unless what needs it goes too", () => {
+    expect(() => planExtensions(list, [{ name: "igbinary", state: "disabled" }])).toThrow("redis need igbinary: turn them off first");
+    expect(() => planExtensions(list, [{ name: "memcached", state: "enabled" }, { name: "msgpack", state: "absent" }])).toThrow("memcached need msgpack");
+    expect(planExtensions(list, [{ name: "redis", state: "absent" }, { name: "igbinary", state: "disabled" }])).toEqual({ install: [], enable: [], disable: ["igbinary"], remove: ["redis"] });
+  });
+
+  test("a change to the state it already has does nothing; unknown or not installed is refused", () => {
+    expect(planExtensions(list, [{ name: "redis", state: "enabled" }])).toEqual({ install: [], enable: [], disable: [], remove: [] });
+    expect(() => planExtensions(list, [{ name: "nope", state: "enabled" }])).toThrow("no nope extension");
+    expect(() => planExtensions(list, [{ name: "curl", state: "disabled" }])).toThrow("curl is not installed");
   });
 });

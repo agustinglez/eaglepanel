@@ -1,4 +1,4 @@
-import { phpExtensionSchema, phpVersionSchema, WEBMAIL_PHP_VERSION, type PhpExtensionsDto, type PhpVersionsDto } from "@eaglepanel/shared";
+import { PHP_WEBMAIL_EXTENSIONS, phpExtensionChangeSchema, phpVersionSchema, WEBMAIL_PHP_VERSION, type PhpExtensionsDto, type PhpVersionsDto } from "@eaglepanel/shared";
 import { eq } from "drizzle-orm";
 import type { Context, Hono } from "hono";
 import { z } from "zod";
@@ -10,8 +10,6 @@ import type { JobStep } from "./jobs";
 const DISABLED_SETTING = "php_versions_disabled";
 /** lsphp83 comes with the openlitespeed package: installed, but not offered until it is turned on here. */
 const DEFAULT_DISABLED = ["83"];
-/** Roundcube needs them on the webmail PHP version. */
-const WEBMAIL_EXTENSIONS = ["intl", "sqlite3"];
 
 export const phpLabel = (version: string) => `${version[0]}.${version.slice(1)}`;
 
@@ -138,23 +136,22 @@ export function registerPhpRoutes(routes: Hono, { db, agent, readBody, startJob 
     }
   });
 
-  routes.post("/settings/php/:version/extensions/:name", async (c) => {
+  // Every change chosen in the dialog, in one job and one restart of PHP.
+  routes.post("/settings/php/:version/extensions", async (c) => {
     const version = versionOf(c);
-    const name = phpExtensionSchema.safeParse(c.req.param("name"));
-    if (!version || !name.success) return c.json({ error: "Invalid extension" }, 400);
-    const body = await readBody(c, z.object({ state: z.enum(["enabled", "disabled", "absent"]) }).strict());
+    if (!version) return c.json({ error: "Invalid PHP version" }, 400);
+    const body = await readBody(c, z.object({ changes: z.array(phpExtensionChangeSchema).min(1).max(200) }).strict());
     if ("error" in body) return c.json({ error: body.error }, 400);
-    const { state } = body.data;
-    if (state !== "enabled" && version === WEBMAIL_PHP_VERSION && WEBMAIL_EXTENSIONS.includes(name.data) && (await webmailOn())) {
+    const changes = [...new Map(body.data.changes.map((change) => [change.name, change])).values()];
+    const webmailNeeds = (name: string) => (PHP_WEBMAIL_EXTENSIONS as readonly string[]).includes(name);
+    if (version === WEBMAIL_PHP_VERSION && changes.some((change) => change.state !== "enabled" && webmailNeeds(change.name)) && (await webmailOn())) {
       return c.json({ error: "The webmail needs this extension" }, 409);
     }
-    const label = phpLabel(version);
-    const title = state === "enabled" ? `Turn on ${name.data} in PHP ${label}` : state === "disabled" ? `Turn off ${name.data} in PHP ${label}` : `Uninstall ${name.data} from PHP ${label}`;
-    return startJob(c, "php.extension", title, [{
-      name: "Apply the change and restart PHP",
+    return startJob(c, "php.extensions", `Change the extensions of PHP ${phpLabel(version)}`, [{
+      name: "Apply the changes and restart PHP",
       run: async () => {
-        await agent.call("php.extension.set", { version, name: name.data, state });
+        await agent.call("php.extensions.apply", { version, changes });
       },
-    }], `lsphp${version}-${name.data}: ${state}`);
+    }], changes.map((change) => `${change.name}: ${change.state}`).join(", "));
   });
 }

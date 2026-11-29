@@ -509,10 +509,6 @@ export const server: Record<string, string> = {
   "The webmail runs on this PHP version": "El webmail usa esta versión de PHP",
   "{{count}} environments use PHP {{label}}: change them first": "{{count}} entornos usan PHP {{label}}: cámbialos primero",
   "The webmail needs this extension": "El webmail necesita esta extensión",
-  "Turn on {{name}} in PHP {{label}}": "Activar {{name}} en PHP {{label}}",
-  "Turn off {{name}} in PHP {{label}}": "Desactivar {{name}} en PHP {{label}}",
-  "Uninstall {{name}} from PHP {{label}}": "Desinstalar {{name}} de PHP {{label}}",
-  "Apply the change and restart PHP": "Aplicar el cambio y reiniciar PHP",
   "PHP {{version}} is not installed": "PHP {{version}} no está instalado",
   "The LiteSpeed repository does not offer PHP {{version}} for this server": "El repositorio de LiteSpeed no ofrece PHP {{version}} para este servidor",
   "Uninstalling it would also remove {{list}}": "Desinstalarlo también quitaría {{list}}",
@@ -521,4 +517,6 @@ export const server: Record<string, string> = {
   "{{name}} is not installed": "{{name}} no está instalada",
   "{{name}} adds no module to turn off: uninstall it": "{{name}} no agrega ningún módulo para desactivar: desinstálala",
   "{{list}} need {{name}}: turn them off first": "{{list}} necesitan {{name}}: desactívalas primero",
+  "Change the extensions of PHP {{label}}": "Cambiar las extensiones de PHP {{label}}",
+  "Apply the changes and restart PHP": "Aplicar los cambios y reiniciar PHP",
 };

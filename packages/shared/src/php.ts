@@ -39,6 +39,11 @@ const phpExtensionStateSchema = z.object({
   requires: z.array(phpExtensionSchema),
 });
 
+export const phpExtensionChangeSchema = z.object({ name: phpExtensionSchema, state: z.enum(["enabled", "disabled", "absent"]) }).strict();
+
+/** Roundcube needs them on the webmail PHP version: they are not turned off there. */
+export const PHP_WEBMAIL_EXTENSIONS = ["intl", "sqlite3"] as const;
+
 export const phpOps = {
   /** Installed versions (`/usr/local/lsws/lsphpXX`), whether offered or not: the panel decides that. */
   "php.versions": {
@@ -71,16 +76,18 @@ export const phpOps = {
     result: z.object({ removed: z.array(z.string()) }),
   },
   /**
-   * `enabled`: installs it if needed, and turns on its modules and those of what it requires. `disabled`: keeps it
-   * installed with its modules off. `absent`: uninstalls it. PHP restarts afterwards.
+   * Several changes, applied together with one restart of PHP. `enabled`: installs it if needed, and turns on its
+   * modules and those of what it requires. `disabled`: keeps it installed with its modules off. `absent`: uninstalls
+   * it. Nothing is changed if one of them cannot be done.
    */
-  "php.extension.set": {
-    params: z.object({ version: phpVersionSchema, name: phpExtensionSchema, state: z.enum(["enabled", "disabled", "absent"]) }).strict(),
-    result: z.object({ ok: z.literal(true) }),
+  "php.extensions.apply": {
+    params: z.object({ version: phpVersionSchema, changes: z.array(phpExtensionChangeSchema).min(1).max(200) }).strict(),
+    result: z.object({ installed: z.array(z.string()), removed: z.array(z.string()) }),
   },
 } as const;
 
 export type PhpExtensionState = z.infer<typeof phpExtensionStateSchema>;
+export type PhpExtensionChange = z.infer<typeof phpExtensionChangeSchema>;
 
 export interface PhpVersionDto {
   version: string;
